@@ -1,0 +1,9 @@
+.gradle/
+build/
+out/
+.idea/
+*.iml
+.zed/
+gradle-local.properties
+!gradle/wrapper/gradle-wrapper.jar
+bin/

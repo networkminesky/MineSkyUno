@@ -1,0 +1,25 @@
+name: MineSkyUno
+version: '${version}'
+main: net.mineskyuno.MineSkyUno
+api-version: '1.21'
+description: UNO minigame for lobbies - clean vanilla UI, no resource pack
+authors: [zBruno]
+website: https://mineskyuno.net
+
+commands:
+  mineskyuno:
+    description: Main MineSkyUno command
+    usage: /mineskyuno <create|finish|delete|list|leave|reload> [args]
+    aliases: [uno]
+    permission: mineskyuno.use
+
+permissions:
+  mineskyuno.use:
+    description: Use basic MineSkyUno commands
+    default: true
+  mineskyuno.admin:
+    description: Admin commands (create, delete, reload)
+    default: op
+  mineskyuno.play:
+    description: Play at UNO tables
+    default: true

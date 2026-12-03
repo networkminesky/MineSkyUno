@@ -1,0 +1,27 @@
+# MineSkyUno - Configuracao Geral
+
+defaults:
+  turn-time: 30
+  initial-cards: 7
+  stack-draw-cards: false
+  wild-color-timeout: 10
+  uno-accuse-window: 5
+
+limits:
+  min-players: 2
+  max-players: 4
+  min-initial-cards: 5
+  max-initial-cards: 10
+
+sounds:
+  card-play: ENTITY_ITEM_PICKUP
+  card-draw: BLOCK_NOTE_BLOCK_PLING
+  button-click: UI_BUTTON_CLICK
+  uno-call: ENTITY_PLAYER_LEVELUP
+  error: ENTITY_VILLAGER_NO
+  game-start: BLOCK_NOTE_BLOCK_CHIME
+  game-end: UI_TOAST_CHALLENGE_COMPLETE
+
+display:
+  text-display-height: 2.5
+  map-update-ticks: 5

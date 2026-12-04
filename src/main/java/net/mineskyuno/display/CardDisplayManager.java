@@ -390,6 +390,26 @@ public final class CardDisplayManager {
         }
     }
 
+    /**
+     * Mostra as cartas saindo do mapa em direcao ao jogador que foi forcado a
+     * comprar (stack de +2/+4, penalidades etc.). Visivel para todos.
+     */
+    public void playIncomingCards(@NotNull GameTable table, @NotNull Player target, @NotNull List<Card> cards) {
+        if (!config.animationEnabled || cards.isEmpty()) return;
+
+        List<Player> viewers = new ArrayList<>(Bukkit.getOnlinePlayers());
+        Location map = table.getCenter().add(0.75, 1.15, 0.5);
+        Vector to = target.getEyeLocation().toVector().add(new Vector(0, 0.25, 0));
+        int shown = Math.min(cards.size(), 12);
+
+        for (int i = 0; i < shown; i++) {
+            double spread = (i - (shown - 1) / 2.0) * 0.12;
+            Vector offset = new Vector(spread, 0, 0);
+            animations.add(new FlyingCard(viewers, cards.get(i),
+                    map.toVector().add(offset), to.clone().add(offset), config.animationTicks + i));
+        }
+    }
+
     private void tickAnimations() {
         Iterator<FlyingCard> iterator = animations.iterator();
         while (iterator.hasNext()) {

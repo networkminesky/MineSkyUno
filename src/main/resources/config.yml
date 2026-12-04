@@ -19,6 +19,7 @@ countdown:
 
 sounds:
   card-play: ENTITY_ITEM_PICKUP
+  card-place: ENTITY_VILLAGER_WORK_LIBRARIAN
   card-draw: BLOCK_NOTE_BLOCK_PLING
   button-click: UI_BUTTON_CLICK
   uno-call: ENTITY_PLAYER_LEVELUP
@@ -82,3 +83,5 @@ effects:
   circle-height: 1.15
   circle-speed: 0.22
   turn-particle: END_ROD
+  turn-cloud-ticks: 20
+  turn-cloud-height: 4.2

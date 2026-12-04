@@ -87,12 +87,17 @@ public final class CardTextureGenerator {
         CardColor color = card.getColor();
         Color bg = paletteColors.getOrDefault(color, Color.DARK_GRAY);
         if (card.getType().isWild()) {
-            g.setColor(new Color(40, 40, 45));
-            g.fillRect(0, 0, SIZE / 2, SIZE);
+            // Visual de coringa: quatro quadrantes das cores do UNO (evita o
+            // padrao preto/vermelho/amarelo que lembra a bandeira da Alemanha).
+            int half = SIZE / 2;
             g.setColor(paletteColors.get(CardColor.RED));
-            g.fillRect(SIZE / 2, 0, SIZE / 4, SIZE);
+            g.fillRect(0, 0, half, half);
+            g.setColor(paletteColors.get(CardColor.BLUE));
+            g.fillRect(half, 0, half, half);
+            g.setColor(paletteColors.get(CardColor.GREEN));
+            g.fillRect(0, half, half, half);
             g.setColor(paletteColors.get(CardColor.YELLOW));
-            g.fillRect(3 * SIZE / 4, 0, SIZE / 4, SIZE);
+            g.fillRect(half, half, half, half);
         } else {
             g.setColor(bg);
             g.fillRect(0, 0, SIZE, SIZE);

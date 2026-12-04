@@ -20,6 +20,7 @@ messages:
   your-turn: "<prefix><#38BDF8>ꜱᴜᴀ ᴠᴇᴢ!"
   not-your-turn: "<prefix><#EF4444>ɴᴀᴏ ᴇ ꜱᴜᴀ ᴠᴇᴢ."
   invalid-card: "<prefix><#EF4444>ᴄᴀʀᴛᴀ ɪɴᴠᴀʟɪᴅᴀ ᴘᴀʀᴀ ᴊᴏɢᴀʀ."
+  stack-must-draw: "<prefix><#EF4444>ᴠᴏᴄᴇ ᴅᴇᴠᴇ ᴄᴏᴍᴘʀᴀʀ ᴀꜱ ᴄᴀʀᴛᴀꜱ ᴇᴍᴘɪʟʜᴀᴅᴀꜱ • ᴄʟɪǫᴜᴇ ɴᴏ ᴍᴀᴘᴀ ᴏᴜ ᴇᴍᴘɪʟʜᴇ ᴜᴍ +2/+4."
   drew-card: "<prefix><#A1A1AA>ᴠᴏᴄᴇ ᴄᴏᴍᴘʀᴏᴜ ᴜᴍᴀ ᴄᴀʀᴛᴀ."
   uno-called: "<prefix><#FACC15><player> ɢʀɪᴛᴏᴜ ᴜɴᴏ!"
   uno-accused: "<prefix><#EF4444><player> ɴᴀᴏ ɢʀɪᴛᴏᴜ ᴜɴᴏ! +2 ᴄᴀʀᴛᴀꜱ."

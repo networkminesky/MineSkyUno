@@ -24,6 +24,10 @@ public final class SoundUtil {
         play(player, "card-play");
     }
 
+    public static void cardPlace(@NotNull Player player) {
+        play(player, "card-place");
+    }
+
     public static void cardDraw(@NotNull Player player) {
         play(player, "card-draw");
     }

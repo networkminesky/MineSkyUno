@@ -47,6 +47,14 @@ public final class Deck {
         Collections.shuffle(cards, random);
     }
 
+    /**
+     * Reconstroi o baralho completo. Usado entre partidas para evitar que o
+     * deck esvazie e os jogadores recebam menos cartas que o normal.
+     */
+    public void reset() {
+        buildStandardDeck();
+    }
+
     public @Nullable Card draw() {
         if (cards.isEmpty()) return null;
         return cards.removeFirst();

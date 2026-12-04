@@ -1,30 +1,29 @@
 package net.mineskyuno.game;
 
 import net.mineskyuno.MineSkyUno;
-import net.mineskyuno.gui.HandGUI;
 import net.mineskyuno.gui.HostSettingsGUI;
 import net.mineskyuno.gui.WildColorGUI;
 import net.mineskyuno.manager.InventoryBackupManager;
-import net.mineskyuno.map.CardTextureGenerator;
 import net.mineskyuno.map.TableMapRenderer;
 import net.mineskyuno.model.*;
 import net.mineskyuno.util.SoundUtil;
 import net.mineskyuno.util.TextUtil;
 import org.bukkit.*;
+import net.kyori.adventure.text.Component;
 import org.bukkit.block.BlockFace;
 import org.bukkit.scheduler.BukkitTask;
 import org.bukkit.entity.*;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.inventory.meta.MapMeta;
-import org.bukkit.map.MapView;
 import org.bukkit.persistence.PersistentDataType;
-import org.bukkit.util.Vector;
+import org.bukkit.util.Transformation;
+import org.joml.Quaternionf;
+import org.joml.Vector3f;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.*;
-import java.util.stream.Collectors;
 
 public final class GameTable {
 
@@ -41,12 +40,11 @@ public final class GameTable {
         }
     }
 
-    private static final NamespacedKey TABLE_ENTITY_KEY = new NamespacedKey("mineskyuno", "table_entity");
+    public static final NamespacedKey TABLE_ENTITY_KEY = new NamespacedKey("mineskyuno", "table_entity");
 
     private final MineSkyUno plugin;
     private final String id;
     private final Location center;
-    private final List<Seat> seats;
     private final TableSettings settings;
     private final Deck drawPile = new Deck();
     private final List<Card> discardPile = new ArrayList<>();
@@ -65,18 +63,26 @@ public final class GameTable {
     private int pendingDrawStack;
     private @Nullable UUID wildSelectingPlayer;
     private @Nullable BukkitTask displayTask;
+    private @Nullable BukkitTask effectsTask;
+    private @Nullable BukkitTask startCountdownTask;
+    private int startCountdownRemaining;
 
     private TextDisplay textDisplay;
+    private @Nullable TextDisplay cardLabel;
+    private @Nullable GlowItemFrame deckFrame;
+    private @Nullable GlowItemFrame topFrame;
+    private @Nullable UUID glowingPlayer;
+    private double particleAngle;
+    private final Map<UUID, TextDisplay> handDisplays = new HashMap<>();
     private final List<Entity> tableEntities = new ArrayList<>();
 
     public GameTable(@NotNull MineSkyUno plugin, @NotNull String id, @NotNull Location center,
-                     @NotNull List<Seat> seats, @NotNull TableSettings settings,
+                     @NotNull TableSettings settings,
                      int deckMapId, int topMapId,
                      @NotNull TableMapRenderer deckRenderer, @NotNull TableMapRenderer topRenderer) {
         this.plugin = plugin;
         this.id = id;
         this.center = center.clone();
-        this.seats = new ArrayList<>(seats);
         this.settings = settings;
         this.deckMapId = deckMapId;
         this.topMapId = topMapId;
@@ -91,10 +97,6 @@ public final class GameTable {
 
     public @NotNull Location getCenter() {
         return center.clone();
-    }
-
-    public @NotNull List<Seat> getSeats() {
-        return Collections.unmodifiableList(seats);
     }
 
     public @NotNull TableSettings getSettings() {
@@ -129,6 +131,10 @@ public final class GameTable {
         return Collections.unmodifiableMap(players);
     }
 
+    public int getMaxPlayers() {
+        return Math.max(2, plugin.getConfig().getInt("limits.max-players", 6));
+    }
+
     public @Nullable GamePlayer getGamePlayer(@NotNull UUID playerId) {
         return players.get(playerId);
     }
@@ -149,17 +155,26 @@ public final class GameTable {
         return turnManager;
     }
 
+    public boolean isCountingDown() {
+        return startCountdownTask != null;
+    }
+
+    public int getStartCountdownRemaining() {
+        return startCountdownRemaining;
+    }
+
     public void spawnEntities() {
         World world = center.getWorld();
         if (world == null) return;
 
+        removeOrphanEntities(world);
         cleanupEntities();
 
         double displayHeight = plugin.getConfig().getDouble("display.text-display-height", 2.5);
         Location displayLoc = center.clone().add(0.5, displayHeight, 0.5);
         textDisplay = world.spawn(displayLoc, TextDisplay.class, td -> {
             td.setBillboard(Display.Billboard.CENTER);
-            td.setSeeThrough(true);
+            td.setSeeThrough(false);
             td.setShadowed(true);
             td.setDefaultBackground(false);
             td.setPersistent(true);
@@ -167,25 +182,49 @@ public final class GameTable {
         });
         tableEntities.add(textDisplay);
 
-        spawnMapFrame(world, center.clone().add(-0.25, 1.001, 0.5), deckMapId, BlockFace.UP, true);
-        spawnMapFrame(world, center.clone().add(0.75, 1.001, 0.5), topMapId, BlockFace.UP, false);
+        deckFrame = spawnMapFrame(world, center.clone().add(-0.25, 1.001, 0.5), deckMapId, BlockFace.UP, true);
+        topFrame = spawnMapFrame(world, center.clone().add(0.75, 1.001, 0.5), topMapId, BlockFace.UP, false);
 
-        for (Seat seat : seats) {
-            spawnSeatEntity(world, seat);
+        Location labelLoc = center.clone().add(0.75,
+                plugin.getConfig().getDouble("display.card-label-height", 2.0), 0.5);
+        cardLabel = world.spawn(labelLoc, TextDisplay.class, td -> {
+            td.setBillboard(Display.Billboard.CENTER);
+            td.setSeeThrough(false);
+            td.setShadowed(true);
+            td.setDefaultBackground(false);
+            td.setPersistent(true);
+            td.getPersistentDataContainer().set(TABLE_ENTITY_KEY, PersistentDataType.STRING, id);
+        });
+        tableEntities.add(cardLabel);
+
+        for (UUID uid : players.keySet()) {
+            Player player = Bukkit.getPlayer(uid);
+            if (player != null) spawnHandDisplay(player);
         }
 
         updateDisplay();
         displayTask = Bukkit.getScheduler().runTaskTimer(plugin, this::updateDisplay,
                 20L, plugin.getConfig().getInt("display.map-update-ticks", 5) * 4L);
+        effectsTask = Bukkit.getScheduler().runTaskTimer(plugin, this::updateEffects,
+                5L, Math.max(1, plugin.getConfig().getInt("effects.particle-interval", 4)));
     }
 
-    private void spawnMapFrame(@NotNull World world, @NotNull Location loc, int mapId,
-                               @NotNull BlockFace face, boolean deck) {
+    private void removeOrphanEntities(@NotNull World world) {
+        Location origin = center.clone().add(0.5, 1.0, 0.5);
+        for (Entity entity : world.getNearbyEntities(origin, 16, 16, 16)) {
+            String key = entity.getPersistentDataContainer().get(TABLE_ENTITY_KEY, PersistentDataType.STRING);
+            if (id.equals(key)) {
+                entity.remove();
+            }
+        }
+    }
+
+    private @NotNull GlowItemFrame spawnMapFrame(@NotNull World world, @NotNull Location loc, int mapId,
+                                                 @NotNull BlockFace face, boolean deck) {
         GlowItemFrame frame = world.spawn(loc, GlowItemFrame.class, f -> {
             f.setFacingDirection(face, true);
             f.setVisible(false);
             f.setFixed(true);
-            f.setInvulnerable(true);
             f.setGravity(false);
             f.getPersistentDataContainer().set(TABLE_ENTITY_KEY, PersistentDataType.STRING, id);
             ItemStack mapItem = new ItemStack(Material.FILLED_MAP);
@@ -197,33 +236,15 @@ public final class GameTable {
             f.setItem(mapItem);
         });
         tableEntities.add(frame);
+        return frame;
     }
 
-    private void spawnSeatEntity(@NotNull World world, @NotNull Seat seat) {
-        Location blockLoc = seat.getBlockLocation();
-        Location centerPoint = center.clone().add(0.5, 0, 0.5);
-        Location sitLoc = blockLoc.clone().add(0.5, -0.5, 0.5);
+    public boolean isDeckFrame(@Nullable Entity entity) {
+        return entity != null && deckFrame != null && deckFrame.equals(entity);
+    }
 
-        Vector toCenter = centerPoint.toVector().subtract(sitLoc.toVector());
-        float yaw = (float) Math.toDegrees(Math.atan2(-toCenter.getX(), toCenter.getZ()));
-
-        sitLoc.setYaw(yaw);
-        sitLoc.setPitch(0);
-
-        ArmorStand stand = world.spawn(sitLoc, ArmorStand.class, as -> {
-            as.setMarker(true);
-            as.setSmall(true);
-            as.setInvisible(true);
-            as.setGravity(false);
-            as.setBasePlate(false);
-            as.setArms(false);
-            as.setInvulnerable(true);
-            as.setPersistent(true);
-            as.getPersistentDataContainer().set(TABLE_ENTITY_KEY, PersistentDataType.STRING, id);
-        });
-        seat.setSitLocation(sitLoc);
-        seat.setArmorStand(stand);
-        tableEntities.add(stand);
+    public boolean isTopFrame(@Nullable Entity entity) {
+        return entity != null && topFrame != null && topFrame.equals(entity);
     }
 
     public void cleanupEntities() {
@@ -231,16 +252,25 @@ public final class GameTable {
             displayTask.cancel();
             displayTask = null;
         }
+        if (effectsTask != null) {
+            effectsTask.cancel();
+            effectsTask = null;
+        }
         for (Entity entity : tableEntities) {
             if (entity != null && !entity.isDead()) {
                 entity.remove();
             }
         }
         tableEntities.clear();
-        textDisplay = null;
-        for (Seat seat : seats) {
-            seat.setArmorStand(null);
+        for (TextDisplay display : handDisplays.values()) {
+            if (display != null && !display.isDead()) display.remove();
         }
+        handDisplays.clear();
+        textDisplay = null;
+        cardLabel = null;
+        deckFrame = null;
+        topFrame = null;
+        clearGlow();
     }
 
     public void updateDisplay() {
@@ -264,7 +294,8 @@ public final class GameTable {
 
             sb.append("\n");
             List<UUID> ordered = getOrderedPlayerIds();
-            for (UUID uid : ordered) {
+            for (int i = 0; i < ordered.size(); i++) {
+                UUID uid = ordered.get(i);
                 GamePlayer gp = players.get(uid);
                 Player p = Bukkit.getPlayer(uid);
                 if (gp == null || p == null) continue;
@@ -272,77 +303,231 @@ public final class GameTable {
                 String marker = size == 1 ? "<#FACC15>[!] " : "";
                 sb.append(marker).append("<#A1A1AA>").append(p.getName())
                         .append(" <#52525B>• ").append(size);
-                if (ordered.indexOf(uid) < ordered.size() - 1) sb.append(" ");
+                if (i < ordered.size() - 1) sb.append(" ");
             }
+        } else if (startCountdownTask != null) {
+            sb.append("\n<#FACC15>").append(TextUtil.toSmallCaps("inicia em"))
+                    .append(" ").append(startCountdownRemaining).append("s");
+            sb.append("\n<#52525B>").append(TextUtil.toSmallCaps("jogadores"))
+                    .append(" <#A1A1AA>").append(players.size()).append("<#52525B>/<#A1A1AA>")
+                    .append(getMaxPlayers());
         } else {
-            int seated = (int) seats.stream().filter(Seat::isOccupied).count();
-            sb.append("\n<#A1A1AA>").append(TextUtil.toSmallCaps("aguardando"))
-                    .append(" <#52525B>• ").append(seated).append("/").append(seats.size());
+            sb.append("\n<#A1A1AA>").append(TextUtil.toSmallCaps("clique no centro para entrar"))
+                    .append(" <#52525B>• ").append(players.size()).append("/").append(getMaxPlayers());
         }
 
         textDisplay.text(TextUtil.parse(sb.toString().replace("\n", "\n")));
         topRenderer.setTopCard(topCard);
+        updateCardLabel();
+        updateHandDisplays();
     }
 
-    public boolean trySitPlayer(@NotNull Player player, @NotNull Seat seat) {
-        if (seat.isOccupied()) {
-            TextUtil.send(player, plugin.getMessage("table-full"));
+    private void updateHandDisplays() {
+        for (Map.Entry<UUID, TextDisplay> entry : handDisplays.entrySet()) {
+            TextDisplay display = entry.getValue();
+            Player player = Bukkit.getPlayer(entry.getKey());
+            if (display == null || display.isDead() || player == null) continue;
+
+            float offset = (float) plugin.getConfig().getDouble("display.hand-label-offset", 0.0);
+            if (Math.abs(display.getTransformation().getTranslation().y - offset) > 0.001f) {
+                display.setTransformation(new Transformation(
+                        new Vector3f(0f, offset, 0f),
+                        new Quaternionf(),
+                        new Vector3f(1f, 1f, 1f),
+                        new Quaternionf()));
+            }
+
+            GamePlayer gp = players.get(entry.getKey());
+            int cards = gp == null ? 0 : gp.handSize();
+            display.text(TextUtil.parse("<#A1A1AA>" + player.getName()
+                    + " <#52525B>• <#FFFFFF>" + cards
+                    + " <#A1A1AA>" + TextUtil.toSmallCaps("cartas")));
+        }
+    }
+
+    private void spawnHandDisplay(@NotNull Player player) {
+        World world = center.getWorld();
+        if (world == null) return;
+        removeHandDisplay(player.getUniqueId());
+
+        float offset = (float) plugin.getConfig().getDouble("display.hand-label-offset", 0.0);
+        TextDisplay display = world.spawn(player.getLocation(), TextDisplay.class, td -> {
+            td.setBillboard(Display.Billboard.CENTER);
+            td.setSeeThrough(true);
+            td.setShadowed(true);
+            td.setDefaultBackground(false);
+            td.setPersistent(true);
+            td.getPersistentDataContainer().set(TABLE_ENTITY_KEY, PersistentDataType.STRING, id);
+            td.setTransformation(new Transformation(
+                    new Vector3f(0f, offset, 0f),
+                    new Quaternionf(),
+                    new Vector3f(1f, 1f, 1f),
+                    new Quaternionf()));
+        });
+        handDisplays.put(player.getUniqueId(), display);
+        if (!player.addPassenger(display)) {
+            Bukkit.getScheduler().runTask(plugin, () -> {
+                if (!display.isDead() && player.isOnline()) player.addPassenger(display);
+            });
+        }
+    }
+
+    private void removeHandDisplay(@NotNull UUID playerId) {
+        TextDisplay display = handDisplays.remove(playerId);
+        if (display == null) return;
+        if (!display.isDead()) display.remove();
+    }
+
+    private void updateCardLabel() {
+        if (cardLabel == null || cardLabel.isDead()) return;
+        if (topCard == null) {
+            cardLabel.text(Component.empty());
+            return;
+        }
+        String color = TextUtil.colorTag(topCard.effectiveColor());
+        String symbol = net.mineskyuno.display.CardDisplayManager.symbolFor(topCard.getType());
+        cardLabel.text(TextUtil.parse(color + "<bold>" + symbol + "</bold> <#" + TextUtil.MUTED + ">"
+                + TextUtil.toSmallCaps(topCard.effectiveColor().displayKey())));
+    }
+
+    private void updateEffects() {
+        if (state != GameState.PLAYING && state != GameState.WILD_COLOR_SELECT) {
+            clearGlow();
+            return;
+        }
+
+        Player current = getCurrentPlayer();
+        UUID currentId = current == null ? null : current.getUniqueId();
+        if (!Objects.equals(glowingPlayer, currentId)) {
+            clearGlow();
+            if (current != null) {
+                current.setGlowing(true);
+                glowingPlayer = currentId;
+            }
+        }
+
+        spawnTurnCircleParticle();
+        updateHandDisplays();
+    }
+
+    private void spawnTurnCircleParticle() {
+        World world = center.getWorld();
+        if (world == null) return;
+
+        double radius = plugin.getConfig().getDouble("effects.circle-radius", 1.6);
+        double speed = plugin.getConfig().getDouble("effects.circle-speed", 0.22);
+        double height = plugin.getConfig().getDouble("effects.circle-height", 1.15);
+
+        particleAngle += speed * (direction == TurnDirection.CLOCKWISE ? 1 : -1);
+        double x = center.getX() + 0.5 + Math.cos(particleAngle) * radius;
+        double z = center.getZ() + 0.5 + Math.sin(particleAngle) * radius;
+        Location loc = new Location(world, x, center.getY() + height, z);
+
+        Particle particle = parseParticle(plugin.getConfig().getString("effects.turn-particle", "END_ROD"));
+        world.spawnParticle(particle, loc, 2, 0.02, 0.02, 0.02, 0.0);
+    }
+
+    private void playCardEffect(@NotNull CardType type) {
+        World world = center.getWorld();
+        if (world == null) return;
+
+        Location loc = center.clone().add(0.5, 1.2, 0.5);
+        switch (type) {
+            case SKIP -> world.spawnParticle(Particle.SMOKE, loc, 24, 0.35, 0.25, 0.35, 0.02);
+            case REVERSE -> world.spawnParticle(Particle.ENCHANT, loc, 30, 0.35, 0.35, 0.35, 0.3);
+            case DRAW_TWO -> world.spawnParticle(Particle.CRIT, loc, 28, 0.35, 0.3, 0.35, 0.1);
+            case WILD -> world.spawnParticle(Particle.WITCH, loc, 34, 0.4, 0.35, 0.4, 0.05);
+            case WILD_DRAW_FOUR -> world.spawnParticle(Particle.FLAME, loc, 40, 0.4, 0.35, 0.4, 0.03);
+            default -> {
+            }
+        }
+    }
+
+    private void clearGlow() {
+        if (glowingPlayer == null) return;
+        Player player = Bukkit.getPlayer(glowingPlayer);
+        if (player != null) player.setGlowing(false);
+        glowingPlayer = null;
+    }
+
+    private static @NotNull Particle parseParticle(@Nullable String name) {
+        if (name == null) return Particle.END_ROD;
+        try {
+            return Particle.valueOf(name.trim().toUpperCase());
+        } catch (IllegalArgumentException ignored) {
+            return Particle.END_ROD;
+        }
+    }
+
+    public boolean tryJoinPlayer(@NotNull Player player) {
+        UUID uuid = player.getUniqueId();
+
+        if (state == GameState.PLAYING || state == GameState.WILD_COLOR_SELECT) {
+            TextUtil.send(player, plugin.getMessage("game-in-progress"));
             SoundUtil.error(player);
             return false;
         }
-        if (players.containsKey(player.getUniqueId())) {
+        if (players.containsKey(uuid)) {
             TextUtil.send(player, plugin.getMessage("already-in-game"));
+            return false;
+        }
+        if (plugin.getTableManager().getPlayerTable(uuid) != null) {
+            TextUtil.send(player, plugin.getMessage("already-in-game"));
+            return false;
+        }
+        if (players.size() >= getMaxPlayers()) {
+            TextUtil.send(player, plugin.getMessage("table-full"));
+            SoundUtil.error(player);
             return false;
         }
 
         InventoryBackupManager backupManager = plugin.getInventoryBackupManager();
         backupManager.backup(player);
 
-        ArmorStand stand = seat.getArmorStand();
-        if (stand == null || stand.isDead()) {
-            TextUtil.send(player, plugin.getMessage("table-not-found"));
-            return false;
-        }
-
-        seat.setOccupant(player.getUniqueId());
-        GamePlayer gp = new GamePlayer(player.getUniqueId(), seat);
-        players.put(player.getUniqueId(), gp);
-
+        players.put(uuid, new GamePlayer(uuid));
         if (hostId == null) {
-            hostId = player.getUniqueId();
+            hostId = uuid;
         }
 
         player.getInventory().clear();
         giveLobbyItems(player);
-
-        Bukkit.getScheduler().runTask(plugin, () -> stand.addPassenger(player));
 
         if (state == GameState.WAITING) {
             state = GameState.CONFIGURING;
         }
 
         SoundUtil.buttonClick(player);
-        updateDisplay();
+
+        Map<String, String> ph = Map.of(
+                "joined", String.valueOf(players.size()),
+                "max", String.valueOf(getMaxPlayers())
+        );
+        TextUtil.send(player, TextUtil.replacePlaceholders(plugin.getMessage("joined-table"), ph));
+        spawnHandDisplay(player);
+
+        if (startCountdownTask != null && players.size() > 2) {
+            startNow();
+        } else {
+            updateDisplay();
+        }
         return true;
     }
 
-    public void unsitPlayer(@NotNull Player player, boolean restoreInventory) {
+    public void leaveTable(@NotNull Player player, boolean restoreInventory) {
         GamePlayer gp = players.remove(player.getUniqueId());
-        if (gp != null) {
-            gp.getSeat().clear();
-            gp.getSeat().setOccupant(null);
-        } else {
-            for (Seat seat : seats) {
-                if (player.getUniqueId().equals(seat.getOccupantId())) {
-                    seat.clear();
-                    seat.setOccupant(null);
-                    break;
-                }
-            }
+        if (gp == null) {
+            return;
+        }
+        removeHandDisplay(player.getUniqueId());
+        player.closeInventory();
+
+        boolean wasHost = hostId != null && hostId.equals(player.getUniqueId());
+        if (wasHost) {
+            hostId = players.isEmpty() ? null : players.keySet().iterator().next();
         }
 
-        if (hostId != null && hostId.equals(player.getUniqueId())) {
-            hostId = players.isEmpty() ? null : players.keySet().iterator().next();
+        if (startCountdownTask != null && players.size() < 2) {
+            cancelStartCountdown(true);
         }
 
         if (restoreInventory) {
@@ -352,18 +537,19 @@ public final class GameTable {
         if (state == GameState.PLAYING) {
             if (players.size() < 2) {
                 endGame(null);
-            } else {
-                if (getCurrentPlayer() == null || !players.containsKey(getCurrentSeatPlayerId())) {
-                    advanceTurn();
-                }
+            } else if (getCurrentPlayer() == null || !players.containsKey(getCurrentPlayerId())) {
+                advanceTurn();
             }
         }
 
         if (players.isEmpty()) {
             state = GameState.WAITING;
             resetGameData();
-        } else if (state == GameState.CONFIGURING && players.size() == 1) {
-            state = GameState.CONFIGURING;
+        } else if (wasHost) {
+            Player newHost = Bukkit.getPlayer(hostId);
+            if (newHost != null && (state == GameState.WAITING || state == GameState.CONFIGURING)) {
+                giveLobbyItems(newHost);
+            }
         }
 
         updateDisplay();
@@ -377,14 +563,95 @@ public final class GameTable {
 
     public boolean tryStartGame(@NotNull Player host) {
         if (!host.getUniqueId().equals(hostId)) return false;
+        if (state == GameState.PLAYING || state == GameState.WILD_COLOR_SELECT) return false;
+
         if (players.size() < 2) {
             TextUtil.send(host, plugin.getMessage("need-more-players"));
             SoundUtil.error(host);
             return false;
         }
 
+        if (players.size() == 2) {
+            if (startCountdownTask == null) {
+                beginStartCountdown();
+            }
+            return true;
+        }
+
+        cancelStartCountdown(false);
+        return startNow();
+    }
+
+    public boolean forceStart() {
+        if (state == GameState.PLAYING || state == GameState.WILD_COLOR_SELECT) {
+            return false;
+        }
+        if (players.isEmpty()) {
+            return false;
+        }
+        cancelStartCountdown(false);
+        return startNow();
+    }
+
+    private void beginStartCountdown() {
+        int seconds = Math.max(1, plugin.getConfig().getInt("countdown.two-player-seconds", 30));
+        startCountdownRemaining = seconds;
+
+        Map<String, String> ph = Map.of("time", String.valueOf(seconds));
+        broadcastMessage(TextUtil.replacePlaceholders(plugin.getMessage("countdown-started"), ph));
+        updateDisplay();
+
+        startCountdownTask = Bukkit.getScheduler().runTaskTimer(plugin, () -> {
+            if (state != GameState.WAITING && state != GameState.CONFIGURING) {
+                cancelStartCountdown(false);
+                return;
+            }
+            if (players.size() < 2) {
+                cancelStartCountdown(true);
+                return;
+            }
+            if (players.size() > 2) {
+                startNow();
+                return;
+            }
+            if (startCountdownRemaining <= 0) {
+                startNow();
+                return;
+            }
+            startCountdownRemaining--;
+            updateDisplay();
+            for (UUID uid : players.keySet()) {
+                Player p = Bukkit.getPlayer(uid);
+                if (p != null) {
+                    TextUtil.actionBar(p, "<#FACC15>" + TextUtil.toSmallCaps("inicia em")
+                            + " " + startCountdownRemaining + "s");
+                }
+            }
+        }, 20L, 20L);
+    }
+
+    private void cancelStartCountdown(boolean notifyPlayers) {
+        if (startCountdownTask == null) return;
+        startCountdownTask.cancel();
+        startCountdownTask = null;
+        startCountdownRemaining = 0;
+        if (notifyPlayers) {
+            broadcastMessage(plugin.getMessage("countdown-cancelled"));
+        }
+        updateDisplay();
+    }
+
+    private boolean startNow() {
+        if (players.isEmpty()) return false;
+
+        cancelStartCountdown(false);
+
         state = GameState.PLAYING;
+        drawPile.reset();
         drawPile.shuffle();
+        discardPile.clear();
+        topCard = null;
+        pendingDrawStack = 0;
 
         for (GamePlayer gp : players.values()) {
             gp.clearHand();
@@ -430,7 +697,7 @@ public final class GameTable {
         return true;
     }
 
-    public @Nullable UUID getCurrentSeatPlayerId() {
+    public @Nullable UUID getCurrentPlayerId() {
         List<UUID> ordered = getOrderedPlayerIds();
         if (ordered.isEmpty()) return null;
         if (currentSeatIndex < 0 || currentSeatIndex >= ordered.size()) {
@@ -440,22 +707,18 @@ public final class GameTable {
     }
 
     public @Nullable Player getCurrentPlayer() {
-        UUID id = getCurrentSeatPlayerId();
+        UUID id = getCurrentPlayerId();
         return id == null ? null : Bukkit.getPlayer(id);
     }
 
     public @NotNull List<UUID> getOrderedPlayerIds() {
-        return seats.stream()
-                .filter(Seat::isOccupied)
-                .map(Seat::getOccupantId)
-                .filter(Objects::nonNull)
-                .collect(Collectors.toList());
+        return new ArrayList<>(players.keySet());
     }
 
     public boolean tryPlayCard(@NotNull Player player, @NotNull Card card) {
         GamePlayer gp = players.get(player.getUniqueId());
         if (gp == null || state != GameState.PLAYING) return false;
-        if (!player.getUniqueId().equals(getCurrentSeatPlayerId())) {
+        if (!player.getUniqueId().equals(getCurrentPlayerId())) {
             TextUtil.send(player, plugin.getMessage("not-your-turn"));
             SoundUtil.error(player);
             return false;
@@ -501,9 +764,7 @@ public final class GameTable {
     }
 
     private boolean executePlay(@NotNull Player player, @NotNull GamePlayer gp, @NotNull Card card) {
-        if (pendingDrawStack > 0 && settings.isStackDrawCards() && canStack(card)) {
-            pendingDrawStack += card.getType() == CardType.DRAW_TWO ? 2 : 4;
-        } else if (pendingDrawStack > 0) {
+        if (pendingDrawStack > 0 && !(settings.isStackDrawCards() && canStack(card))) {
             TextUtil.send(player, plugin.getMessage("invalid-card"));
             return false;
         }
@@ -514,6 +775,7 @@ public final class GameTable {
         topRenderer.setTopCard(card);
 
         SoundUtil.cardPlay(player);
+        playCardEffect(card.getType());
         turnManager.resetTimeoutCount(player.getUniqueId());
 
         applyCardEffect(card);
@@ -526,14 +788,9 @@ public final class GameTable {
         updateHotbar(player);
         updateAllHotbars();
 
-        if (gp.handSize() == 1) {
-            gp.clearUnoState();
-            TextUtil.actionBar(player, plugin.getActionBar("uno-reminder").replace("<key>", "F"));
-        }
+        handleUnoAfterPlay(player, gp);
 
-        if (!advanceAfterPlay(card)) {
-            turnManager.startTurnTimer();
-        }
+        resolveTurn(card);
         updateDisplay();
         return true;
     }
@@ -549,6 +806,7 @@ public final class GameTable {
         if (gp == null) return;
 
         SoundUtil.cardPlay(player);
+        playCardEffect(card.getType());
 
         if (card.getType() == CardType.WILD_DRAW_FOUR) {
             pendingDrawStack += 4;
@@ -562,82 +820,72 @@ public final class GameTable {
         updateHotbar(player);
         updateAllHotbars();
 
-        if (gp.handSize() == 1) {
-            gp.clearUnoState();
-            TextUtil.actionBar(player, plugin.getActionBar("uno-reminder").replace("<key>", "F"));
-        }
+        handleUnoAfterPlay(player, gp);
 
-        advanceTurn();
-        turnManager.startTurnTimer();
-        updateDisplay();
+        resolveTurn(card);
+    }
+
+    private void handleUnoAfterPlay(@NotNull Player player, @NotNull GamePlayer gp) {
+        if (gp.handSize() == 1) {
+            if (!gp.isCalledUno()) {
+                forceDrawCard(player, 2);
+                TextUtil.send(player, plugin.getMessage("uno-penalty"));
+                Map<String, String> ph = Map.of("player", player.getName());
+                broadcastMessage(TextUtil.replacePlaceholders(plugin.getMessage("uno-penalty-broadcast"), ph));
+                SoundUtil.error(player);
+            } else {
+                TextUtil.actionBar(player, plugin.getActionBar("uno-called"));
+            }
+        } else if (gp.handSize() == 2 && !gp.isCalledUno()) {
+            TextUtil.send(player, plugin.getMessage("uno-warning"));
+            TextUtil.actionBar(player, plugin.getActionBar("uno-reminder"));
+        }
     }
 
     private void applyCardEffect(@NotNull Card card) {
-        int playerCount = players.size();
-        CardType type = card.getType();
-
-        switch (type) {
-            case SKIP -> {
-                advanceTurn();
-            }
-            case REVERSE -> {
-                if (playerCount == 2) {
-                    advanceTurn();
-                } else {
-                    direction = direction.reverse();
-                }
-            }
-            case DRAW_TWO -> {
-                if (settings.isStackDrawCards() && pendingDrawStack > 0) {
-                    pendingDrawStack += 2;
-                } else {
-                    pendingDrawStack += 2;
-                    advanceTurn();
-                    applyPendingDraw();
-                }
-                return;
-            }
-            case WILD_DRAW_FOUR -> {
-                return;
-            }
-            default -> {
-            }
+        if (card.getType() == CardType.DRAW_TWO) {
+            pendingDrawStack += 2;
         }
     }
 
-    private boolean advanceAfterPlay(@NotNull Card card) {
+    private void resolveTurn(@NotNull Card card) {
         CardType type = card.getType();
-        if (type == CardType.DRAW_TWO && !settings.isStackDrawCards()) {
-            advanceTurn();
-            applyPendingDraw();
-            return true;
+        boolean twoPlayers = players.size() <= 2;
+        boolean applyPending = !settings.isStackDrawCards();
+
+        switch (type) {
+            case SKIP -> moveTurn(2, applyPending);
+            case REVERSE -> {
+                if (twoPlayers) {
+                    // Em 2 jogadores, reverter volta o turno para quem jogou.
+                    moveTurn(2, applyPending);
+                } else {
+                    direction = direction.reverse();
+                    moveTurn(1, applyPending);
+                }
+            }
+            default -> moveTurn(1, applyPending);
         }
-        if (type == CardType.SKIP || (type == CardType.REVERSE && players.size() == 2)) {
-            notifyCurrentTurn();
-            turnManager.startTurnTimer();
-            return true;
-        }
-        if (type == CardType.REVERSE && players.size() > 2) {
-            notifyCurrentTurn();
-            turnManager.startTurnTimer();
-            return true;
-        }
-        advanceTurn();
-        return true;
     }
 
     public void advanceTurn() {
+        moveTurn(1, !settings.isStackDrawCards());
+    }
+
+    private void moveTurn(int steps, boolean applyPending) {
         List<UUID> ordered = getOrderedPlayerIds();
         if (ordered.isEmpty()) return;
 
         int size = ordered.size();
-        if (direction == TurnDirection.CLOCKWISE) {
-            currentSeatIndex = (currentSeatIndex + 1) % size;
-        } else {
-            currentSeatIndex = (currentSeatIndex - 1 + size) % size;
+        for (int i = 0; i < Math.max(0, steps); i++) {
+            if (direction == TurnDirection.CLOCKWISE) {
+                currentSeatIndex = (currentSeatIndex + 1) % size;
+            } else {
+                currentSeatIndex = (currentSeatIndex - 1 + size) % size;
+            }
         }
 
-        if (pendingDrawStack > 0 && state == GameState.PLAYING) {
+        if (applyPending && pendingDrawStack > 0 && state == GameState.PLAYING) {
             applyPendingDraw();
         } else {
             notifyCurrentTurn();
@@ -672,7 +920,7 @@ public final class GameTable {
     public boolean tryDrawCard(@NotNull Player player) {
         GamePlayer gp = players.get(player.getUniqueId());
         if (gp == null || state != GameState.PLAYING) return false;
-        if (!player.getUniqueId().equals(getCurrentSeatPlayerId())) {
+        if (!player.getUniqueId().equals(getCurrentPlayerId())) {
             TextUtil.send(player, plugin.getMessage("not-your-turn"));
             return false;
         }
@@ -690,6 +938,11 @@ public final class GameTable {
         SoundUtil.cardDraw(player);
         TextUtil.send(player, plugin.getMessage("drew-card"));
         updateHotbar(player);
+
+        if (gp.handSize() == 2 && !gp.isCalledUno()) {
+            TextUtil.send(player, plugin.getMessage("uno-warning"));
+            TextUtil.actionBar(player, plugin.getActionBar("uno-reminder"));
+        }
 
         if (drawn.isPlayableOn(topCard != null ? topCard : drawn)) {
             TextUtil.actionBar(player, "<#38BDF8>" + TextUtil.toSmallCaps("carta jogavel — clique direito"));
@@ -713,12 +966,13 @@ public final class GameTable {
         GamePlayer gp = players.get(player.getUniqueId());
         if (gp == null) return;
 
-        if (gp.handSize() == 1 && gp.mustCallUno() && !gp.isCalledUno()) {
-            gp.setCalledUno(true);
-            gp.clearUnoState();
-            Map<String, String> ph = Map.of("player", player.getName());
-            broadcastMessage(TextUtil.replacePlaceholders(plugin.getMessage("uno-called"), ph));
-            SoundUtil.unoCall(player);
+        if (gp.handSize() <= 2) {
+            if (!gp.isCalledUno()) {
+                gp.setCalledUno(true);
+                Map<String, String> ph = Map.of("player", player.getName());
+                broadcastMessage(TextUtil.replacePlaceholders(plugin.getMessage("uno-called"), ph));
+                SoundUtil.unoCall(player);
+            }
             return;
         }
 
@@ -744,7 +998,7 @@ public final class GameTable {
             Map<String, String> ph = Map.of("player", player.getName());
             broadcastMessage(TextUtil.replacePlaceholders(plugin.getMessage("player-afk-removed"), ph));
         }
-        unsitPlayer(player, true);
+        leaveTable(player, true);
     }
 
     public void endGame(@Nullable Player winner) {
@@ -761,7 +1015,7 @@ public final class GameTable {
         for (UUID uid : toRestore) {
             Player p = Bukkit.getPlayer(uid);
             if (p != null) {
-                unsitPlayer(p, true);
+                leaveTable(p, true);
             }
         }
 
@@ -771,6 +1025,7 @@ public final class GameTable {
     }
 
     private void resetGameData() {
+        drawPile.reset();
         drawPile.shuffle();
         discardPile.clear();
         topCard = null;
@@ -805,46 +1060,8 @@ public final class GameTable {
         GamePlayer gp = players.get(player.getUniqueId());
         if (gp == null) return;
 
+        // A mao agora e renderizada em displays 3D; a hotbar fica vazia.
         player.getInventory().clear();
-        List<Card> hand = new ArrayList<>(gp.getHand());
-        boolean myTurn = player.getUniqueId().equals(getCurrentSeatPlayerId()) && state == GameState.PLAYING;
-
-        for (int i = 0; i < 7; i++) {
-            if (i < hand.size()) {
-                Card card = hand.get(i);
-                boolean playable = myTurn && topCard != null && card.isPlayableOn(topCard)
-                        && (pendingDrawStack == 0 || canStack(card));
-                player.getInventory().setItem(i, createCardItem(card, playable));
-            }
-        }
-
-        player.getInventory().setItem(7, createActionItem(Material.BOOK, TextUtil.toSmallCaps("comprar carta")));
-        player.getInventory().setItem(8, createActionItem(Material.CHEST,
-                hand.size() > 7 ? TextUtil.toSmallCaps("ver mao") : TextUtil.toSmallCaps("opcoes")));
-    }
-
-    private @NotNull ItemStack createCardItem(@NotNull Card card, boolean glint) {
-        Material mat = materialForColor(card.getColor(), card.getType());
-        ItemStack item = new ItemStack(mat);
-        ItemMeta meta = item.getItemMeta();
-        if (meta != null) {
-            meta.displayName(TextUtil.parse(TextUtil.cardDisplayName(card)));
-            meta.setEnchantmentGlintOverride(glint);
-            item.setItemMeta(meta);
-        }
-        return item;
-    }
-
-    private static @NotNull Material materialForColor(@NotNull CardColor color, @NotNull CardType type) {
-        if (type == CardType.WILD) return Material.NETHER_STAR;
-        if (type == CardType.WILD_DRAW_FOUR) return Material.ENDER_EYE;
-        return switch (color) {
-            case RED -> Material.RED_CONCRETE;
-            case BLUE -> Material.LIGHT_BLUE_CONCRETE;
-            case GREEN -> Material.LIME_CONCRETE;
-            case YELLOW -> Material.YELLOW_CONCRETE;
-            default -> Material.PAPER;
-        };
     }
 
     private @NotNull ItemStack createActionItem(@NotNull Material material, @NotNull String name) {
@@ -858,21 +1075,11 @@ public final class GameTable {
     }
 
     private void giveLobbyItems(@NotNull Player player) {
+        player.getInventory().clear();
         if (player.getUniqueId().equals(hostId) && (state == GameState.CONFIGURING || state == GameState.WAITING)) {
-            player.getInventory().setItem(4, createActionItem(Material.COMPARATOR, TextUtil.toSmallCaps("configurar mesa")));
+            player.getInventory().setItem(8, createActionItem(Material.COMPARATOR,
+                    TextUtil.toSmallCaps("configurar mesa")));
         }
-    }
-
-    public @Nullable Card cardFromHotbarSlot(@NotNull Player player, int slot) {
-        GamePlayer gp = players.get(player.getUniqueId());
-        if (gp == null || slot < 0 || slot > 6) return null;
-        List<Card> hand = gp.getHand();
-        if (slot >= hand.size()) return null;
-        return hand.get(slot);
-    }
-
-    public void openHandGui(@NotNull Player player) {
-        HandGUI.open(plugin, player, this);
     }
 
     public void broadcastMessage(@NotNull String message) {
@@ -883,19 +1090,15 @@ public final class GameTable {
     }
 
     public boolean isTableBlock(@NotNull Location loc) {
-        if (sameBlock(center, loc)) return true;
-        return seats.stream().anyMatch(s -> s.isBlockAt(loc));
-    }
-
-    public @Nullable Seat getSeatAtBlock(@NotNull Location loc) {
-        return seats.stream().filter(s -> s.isBlockAt(loc)).findFirst().orElse(null);
+        return sameBlock(center, loc);
     }
 
     public void shutdown() {
         turnManager.clear();
+        cancelStartCountdown(false);
         for (UUID uid : new ArrayList<>(players.keySet())) {
             Player p = Bukkit.getPlayer(uid);
-            if (p != null) unsitPlayer(p, false);
+            if (p != null) leaveTable(p, false);
         }
         cleanupEntities();
     }

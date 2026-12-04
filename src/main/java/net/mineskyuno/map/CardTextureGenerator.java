@@ -106,9 +106,18 @@ public final class CardTextureGenerator {
         g.setColor(Color.WHITE);
         drawCentered(g, symbol, SIZE / 2 + 6);
 
+        // Barra de orientacao para 6/9 (evita confusao ao girar a carta)
+        if (card.getType() == CardType.SIX || card.getType() == CardType.NINE) {
+            int barWidth = 30;
+            g.fillRect((SIZE - barWidth) / 2, SIZE / 2 + 14, barWidth, 4);
+        }
+
         g.setFont(new Font("SansSerif", Font.BOLD, 16));
         g.drawString(symbol, 8, 20);
         g.drawString(symbol, SIZE - 24, SIZE - 8);
+        if (card.getType() == CardType.SIX || card.getType() == CardType.NINE) {
+            g.fillRect(SIZE - 26, SIZE - 5, 14, 3);
+        }
 
         g.dispose();
         return img;

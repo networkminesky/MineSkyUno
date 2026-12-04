@@ -11,13 +11,13 @@ import java.util.Map;
 
 public final class TextUtil {
 
-    public static final String PRIMARY = "#38BDF8";
-    public static final String SUCCESS = "#22C55E";
-    public static final String ERROR = "#EF4444";
-    public static final String WARNING = "#FACC15";
-    public static final String NEUTRAL = "#FFFFFF";
-    public static final String MUTED = "#A1A1AA";
-    public static final String DARK = "#52525B";
+    public static final String PRIMARY = "38BDF8";
+    public static final String SUCCESS = "22C55E";
+    public static final String ERROR = "EF4444";
+    public static final String WARNING = "FACC15";
+    public static final String NEUTRAL = "FFFFFF";
+    public static final String MUTED = "A1A1AA";
+    public static final String DARK = "52525B";
     public static final String PREFIX_RAW = "<#" + PRIMARY + ">ᴜɴᴏ <#" + DARK + ">» <#" + MUTED + ">";
 
     private static final MiniMessage MINI = MiniMessage.miniMessage();

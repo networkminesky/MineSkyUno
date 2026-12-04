@@ -3,22 +3,21 @@ package net.mineskyuno.listener;
 import net.mineskyuno.MineSkyUno;
 import net.mineskyuno.game.GameState;
 import net.mineskyuno.game.GameTable;
-import net.mineskyuno.gui.HandGUI;
 import net.mineskyuno.gui.HostSettingsGUI;
 import net.mineskyuno.gui.WildColorGUI;
 import net.mineskyuno.manager.SetupWizardManager;
-import net.mineskyuno.model.Card;
-import net.mineskyuno.model.Seat;
-import net.mineskyuno.util.SoundUtil;
-import net.mineskyuno.util.TextUtil;
+import org.bukkit.Bukkit;
 import org.bukkit.Material;
 import org.bukkit.block.Block;
+import org.bukkit.entity.GlowItemFrame;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.block.Action;
 import org.bukkit.event.inventory.InventoryClickEvent;
+import org.bukkit.event.inventory.InventoryCloseEvent;
+import org.bukkit.event.player.PlayerInteractEntityEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.InventoryHolder;
@@ -54,18 +53,36 @@ public final class TableInteractionListener implements Listener {
 
         if (sameBlock(block.getLocation(), table.getCenter())) {
             if (table.getState() == GameState.CONFIGURING || table.getState() == GameState.WAITING) {
-                if (player.getUniqueId().equals(table.getHostId())) {
+                if (!table.hasPlayer(player.getUniqueId())) {
+                    if (table.tryJoinPlayer(player)) {
+                        event.setCancelled(true);
+                    }
+                } else if (player.getUniqueId().equals(table.getHostId())) {
                     table.openHostMenu(player);
                     event.setCancelled(true);
                 }
             }
-            return;
         }
+    }
 
-        Seat seat = table.getSeatAtBlock(block.getLocation());
-        if (seat != null && !seat.isOccupied()) {
-            if (table.trySitPlayer(player, seat)) {
-                event.setCancelled(true);
+    @EventHandler(priority = EventPriority.HIGH)
+    public void onInteractionClick(@NotNull PlayerInteractEntityEvent event) {
+        if (event.getHand() != EquipmentSlot.HAND) return;
+
+        Player player = event.getPlayer();
+
+        if (event.getRightClicked() instanceof GlowItemFrame frame) {
+            for (GameTable table : plugin.getTableManager().getTables()) {
+                if (table.isDeckFrame(frame) || table.isTopFrame(frame)) {
+                    event.setCancelled(true);
+                    if (!table.hasPlayer(player.getUniqueId())
+                            && (table.getState() == GameState.WAITING || table.getState() == GameState.CONFIGURING)) {
+                        table.tryJoinPlayer(player);
+                    } else {
+                        table.tryDrawCard(player);
+                    }
+                    return;
+                }
             }
         }
     }
@@ -77,22 +94,17 @@ public final class TableInteractionListener implements Listener {
         GameTable table = plugin.getTableManager().getPlayerTable(player.getUniqueId());
         if (table == null) return;
 
+        if (event.getAction() == Action.RIGHT_CLICK_AIR || event.getAction() == Action.LEFT_CLICK_AIR) {
+            if (plugin.getCardDisplayManager().tryPlaySelected(player)) {
+                event.setCancelled(true);
+                return;
+            }
+        }
+
         if (event.getAction() == Action.RIGHT_CLICK_AIR || event.getAction() == Action.RIGHT_CLICK_BLOCK) {
-            int slot = player.getInventory().getHeldItemSlot();
             Material type = player.getInventory().getItemInMainHand().getType();
 
-            if (slot >= 0 && slot <= 6) {
-                Card card = table.cardFromHotbarSlot(player, slot);
-                if (card != null && table.tryPlayCard(player, card)) {
-                    event.setCancelled(true);
-                }
-            } else if (slot == 7) {
-                table.tryDrawCard(player);
-                event.setCancelled(true);
-            } else if (slot == 8 || type == Material.CHEST || type == Material.BOOK) {
-                table.openHandGui(player);
-                event.setCancelled(true);
-            } else if (type == Material.COMPARATOR && player.getUniqueId().equals(table.getHostId())) {
+            if (type == Material.COMPARATOR && player.getUniqueId().equals(table.getHostId())) {
                 table.openHostMenu(player);
                 event.setCancelled(true);
             }
@@ -107,6 +119,24 @@ public final class TableInteractionListener implements Listener {
     }
 
     @EventHandler(priority = EventPriority.HIGH)
+    public void onInventoryClose(@NotNull InventoryCloseEvent event) {
+        if (!(event.getPlayer() instanceof Player player)) return;
+        if (!(event.getInventory().getHolder() instanceof WildColorGUI gui)) return;
+
+        GameTable table = gui.getTable();
+        if (table.getState() != GameState.WILD_COLOR_SELECT) return;
+        if (!table.hasPlayer(player.getUniqueId())) return;
+
+        Bukkit.getScheduler().runTask(plugin, () -> {
+            if (table.getState() == GameState.WILD_COLOR_SELECT
+                    && player.isOnline()
+                    && table.hasPlayer(player.getUniqueId())) {
+                player.openInventory(gui.getInventory());
+            }
+        });
+    }
+
+    @EventHandler(priority = EventPriority.HIGH)
     public void onInventoryClick(@NotNull InventoryClickEvent event) {
         if (!(event.getWhoClicked() instanceof Player player)) return;
         InventoryHolder holder = event.getInventory().getHolder();
@@ -117,11 +147,6 @@ public final class TableInteractionListener implements Listener {
             return;
         }
         if (holder instanceof WildColorGUI gui) {
-            event.setCancelled(true);
-            gui.handleClick(player, event.getRawSlot());
-            return;
-        }
-        if (holder instanceof HandGUI gui) {
             event.setCancelled(true);
             gui.handleClick(player, event.getRawSlot());
         }

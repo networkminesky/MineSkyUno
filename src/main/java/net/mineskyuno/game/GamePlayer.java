@@ -1,7 +1,6 @@
 package net.mineskyuno.game;
 
 import net.mineskyuno.model.Card;
-import net.mineskyuno.model.Seat;
 import org.jetbrains.annotations.NotNull;
 
 import java.util.ArrayList;
@@ -12,23 +11,17 @@ import java.util.UUID;
 public final class GamePlayer {
 
     private final UUID playerId;
-    private final Seat seat;
     private final List<Card> hand = new ArrayList<>();
     private boolean calledUno;
     private boolean mustCallUno;
     private int afkTimeouts;
 
-    public GamePlayer(@NotNull UUID playerId, @NotNull Seat seat) {
+    public GamePlayer(@NotNull UUID playerId) {
         this.playerId = playerId;
-        this.seat = seat;
     }
 
     public @NotNull UUID getPlayerId() {
         return playerId;
-    }
-
-    public @NotNull Seat getSeat() {
-        return seat;
     }
 
     public @NotNull List<Card> getHand() {
@@ -77,11 +70,10 @@ public final class GamePlayer {
     }
 
     private void updateUnoState() {
-        if (hand.size() == 1) {
-            mustCallUno = true;
-            calledUno = false;
-        } else {
-            mustCallUno = false;
+        mustCallUno = hand.size() == 1;
+        // Pre-call persistente: se o jogador digitou "uno" com 2 cartas, o
+        // aviso continua valido ao baixar para 1 carta. So e limpo ao comprar.
+        if (hand.size() > 1) {
             calledUno = false;
         }
     }

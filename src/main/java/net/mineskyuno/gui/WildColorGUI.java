@@ -21,7 +21,7 @@ import java.util.Random;
 
 public final class WildColorGUI implements InventoryHolder {
 
-    private static final int[] COLOR_SLOTS = {11, 13, 15, 17};
+    private static final int[] COLOR_SLOTS = {10, 12, 14, 16};
     private static final CardColor[] COLORS = {CardColor.RED, CardColor.BLUE, CardColor.GREEN, CardColor.YELLOW};
     private static final Material[] MATERIALS = {
             Material.RED_CONCRETE, Material.LIGHT_BLUE_CONCRETE, Material.LIME_CONCRETE, Material.YELLOW_CONCRETE

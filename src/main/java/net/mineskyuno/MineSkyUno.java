@@ -1,6 +1,7 @@
 package net.mineskyuno;
 
 import net.mineskyuno.command.UnoCommand;
+import net.mineskyuno.display.CardDisplayManager;
 import net.mineskyuno.listener.GamePlayerProtectionListener;
 import net.mineskyuno.listener.TableInteractionListener;
 import net.mineskyuno.manager.InventoryBackupManager;
@@ -28,6 +29,7 @@ public final class MineSkyUno extends JavaPlugin {
     private TableManager tableManager;
     private InventoryBackupManager inventoryBackupManager;
     private SetupWizardManager setupWizardManager;
+    private CardDisplayManager cardDisplayManager;
     private FileConfiguration messagesConfig;
 
     public static @NotNull MineSkyUno getInstance() {
@@ -47,9 +49,11 @@ public final class MineSkyUno extends JavaPlugin {
         inventoryBackupManager = new InventoryBackupManager(this);
         tableManager = new TableManager(this, textureGenerator);
         setupWizardManager = new SetupWizardManager(this, tableManager);
+        cardDisplayManager = new CardDisplayManager(this);
 
         inventoryBackupManager.load();
         tableManager.load();
+        cardDisplayManager.start();
 
         UnoCommand unoCommand = new UnoCommand(this);
         PluginCommand cmd = getCommand("mineskyuno");
@@ -66,12 +70,15 @@ public final class MineSkyUno extends JavaPlugin {
 
     @Override
     public void onDisable() {
+        if (cardDisplayManager != null) {
+            cardDisplayManager.shutdown();
+        }
         if (tableManager != null) {
             for (var table : tableManager.getTables()) {
                 for (var entry : table.getPlayers().entrySet()) {
                     var player = getServer().getPlayer(entry.getKey());
                     if (player != null && player.isOnline()) {
-                        table.unsitPlayer(player, false);
+                        table.leaveTable(player, false);
                     }
                 }
                 table.cleanupEntities();
@@ -89,8 +96,8 @@ public final class MineSkyUno extends JavaPlugin {
     public void reloadPluginConfig() {
         reloadConfig();
         loadMessages();
-        if (tableManager != null) {
-            tableManager.load();
+        if (cardDisplayManager != null) {
+            cardDisplayManager.reload();
         }
     }
 
@@ -139,5 +146,9 @@ public final class MineSkyUno extends JavaPlugin {
 
     public @NotNull SetupWizardManager getSetupWizardManager() {
         return setupWizardManager;
+    }
+
+    public @NotNull CardDisplayManager getCardDisplayManager() {
+        return cardDisplayManager;
     }
 }

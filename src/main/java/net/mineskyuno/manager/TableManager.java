@@ -4,7 +4,6 @@ import net.mineskyuno.MineSkyUno;
 import net.mineskyuno.game.GameTable;
 import net.mineskyuno.map.CardTextureGenerator;
 import net.mineskyuno.map.TableMapRenderer;
-import net.mineskyuno.model.Seat;
 import net.mineskyuno.model.TableSettings;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
@@ -12,7 +11,6 @@ import org.bukkit.World;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.configuration.file.YamlConfiguration;
-import org.bukkit.entity.Player;
 import org.bukkit.map.MapView;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -71,18 +69,6 @@ public final class TableManager {
                 data.getDouble("center.y"),
                 data.getDouble("center.z"));
 
-        List<Seat> seats = new ArrayList<>();
-        List<Map<?, ?>> seatList = data.getMapList("seats");
-        int index = 0;
-        for (Map<?, ?> seatMap : seatList) {
-            Location blockLoc = new Location(world,
-                    ((Number) seatMap.get("x")).doubleValue(),
-                    ((Number) seatMap.get("y")).doubleValue(),
-                    ((Number) seatMap.get("z")).doubleValue());
-            Location sitLoc = blockLoc.clone().add(0.5, -0.5, 0.5);
-            seats.add(new Seat(index++, blockLoc, sitLoc));
-        }
-
         TableSettings settings = new TableSettings(
                 data.getInt("settings.turn-time", 30),
                 data.getInt("settings.initial-cards", 7),
@@ -111,7 +97,7 @@ public final class TableManager {
             topView.addRenderer(topRenderer);
         }
 
-        GameTable table = new GameTable(plugin, id, center, seats, settings, deckMapId, topMapId, deckRenderer, topRenderer);
+        GameTable table = new GameTable(plugin, id, center, settings, deckMapId, topMapId, deckRenderer, topRenderer);
         tables.put(id, table);
 
         if (world.isChunkLoaded(center.getBlockX() >> 4, center.getBlockZ() >> 4)) {
@@ -121,16 +107,10 @@ public final class TableManager {
         }
     }
 
-    public boolean createTable(@NotNull String id, @NotNull Location center, @NotNull List<Location> seatBlocks) {
+    public boolean createTable(@NotNull String id, @NotNull Location center) {
         if (tables.containsKey(id)) return false;
         World world = center.getWorld();
         if (world == null) return false;
-
-        List<Seat> seats = new ArrayList<>();
-        for (int i = 0; i < seatBlocks.size(); i++) {
-            Location block = seatBlocks.get(i);
-            seats.add(new Seat(i, block, block.clone().add(0.5, -0.5, 0.5)));
-        }
 
         TableSettings settings = new TableSettings(
                 plugin.getConfig().getInt("defaults.turn-time", 30),
@@ -155,7 +135,7 @@ public final class TableManager {
             topView.addRenderer(topRenderer);
         }
 
-        GameTable table = new GameTable(plugin, id, center, seats, settings, deckMapId, topMapId, deckRenderer, topRenderer);
+        GameTable table = new GameTable(plugin, id, center, settings, deckMapId, topMapId, deckRenderer, topRenderer);
         tables.put(id, table);
         table.spawnEntities();
         saveTable(id, table);
@@ -182,17 +162,6 @@ public final class TableManager {
         tablesConfig.set(path + ".settings.turn-time", table.getSettings().getTurnTimeSeconds());
         tablesConfig.set(path + ".settings.initial-cards", table.getSettings().getInitialCards());
         tablesConfig.set(path + ".settings.stack-draw", table.getSettings().isStackDrawCards());
-
-        List<Map<String, Object>> seatData = new ArrayList<>();
-        for (Seat seat : table.getSeats()) {
-            Location loc = seat.getBlockLocation();
-            Map<String, Object> map = new LinkedHashMap<>();
-            map.put("x", loc.getBlockX());
-            map.put("y", loc.getBlockY());
-            map.put("z", loc.getBlockZ());
-            seatData.add(map);
-        }
-        tablesConfig.set(path + ".seats", seatData);
     }
 
     public void save() {

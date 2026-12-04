@@ -5,11 +5,12 @@ api-version: '1.21'
 description: UNO minigame for lobbies - clean vanilla UI, no resource pack
 authors: [zBruno]
 website: https://mineskyuno.net
+depend: [packetevents]
 
 commands:
   mineskyuno:
     description: Main MineSkyUno command
-    usage: /mineskyuno <create|finish|delete|list|leave|reload> [args]
+    usage: /mineskyuno <create|finish|delete|list|leave|forcestart|reload> [args]
     aliases: [uno]
     permission: mineskyuno.use
 

@@ -192,6 +192,8 @@ public final class GameTable {
             td.setSeeThrough(false);
             td.setShadowed(true);
             td.setDefaultBackground(false);
+            td.setBackgroundColor(Color.fromARGB(0, 0, 0, 0));
+            td.setDefaultBackground(false);
             td.setPersistent(true);
             td.getPersistentDataContainer().set(TABLE_ENTITY_KEY, PersistentDataType.STRING, id);
         });
@@ -273,53 +275,96 @@ public final class GameTable {
         clearGlow();
     }
 
+    private static final List<String> DEFAULT_PLAYING_LINES = List.of(
+            "<#38BDF8>ᴍɪɴᴇꜱᴋʏ ᴜɴᴏ <#52525B>• <#A1A1AA>%table%",
+            "<#A1A1AA>ᴠᴇᴢ: <#FFFFFF>%current% %direction% <#52525B>• <#FACC15>%turn_time%%turn_suffix%",
+            "%players_list%"
+    );
+
+    private static final List<String> DEFAULT_COUNTDOWN_LINES = List.of(
+            "<#38BDF8>ᴍɪɴᴇꜱᴋʏ ᴜɴᴏ <#52525B>• <#A1A1AA>%table%",
+            "<#FACC15>ɪɴɪᴄɪᴀ ᴇᴍ %countdown%ꜱ",
+            "<#52525B>ᴊᴏɢᴀᴅᴏʀᴇꜱ <#A1A1AA>%players%<#52525B>/<#A1A1AA>%max%"
+    );
+
+    private static final List<String> DEFAULT_WAITING_LINES = List.of(
+            "<#38BDF8>ᴍɪɴᴇꜱᴋʏ ᴜɴᴏ <#52525B>• <#A1A1AA>%table%",
+            "<#A1A1AA>ᴄʟɪǫᴜᴇ ɴᴏ ᴄᴇɴᴛʀᴏ ᴘᴀʀᴀ ᴇɴᴛʀᴀʀ <#52525B>• %players%/%max%"
+    );
+
     public void updateDisplay() {
         if (textDisplay == null || textDisplay.isDead()) return;
 
-        StringBuilder sb = new StringBuilder();
-        sb.append("<#38BDF8>").append(TextUtil.toSmallCaps("minesky uno"));
-        sb.append(" <#52525B>• <#A1A1AA>").append(id);
-
+        List<String> template;
         if (state == GameState.PLAYING || state == GameState.WILD_COLOR_SELECT) {
-            Player current = getCurrentPlayer();
-            String dir = direction.symbol();
-            sb.append("\n<#A1A1AA>").append(TextUtil.toSmallCaps("vez"));
-            sb.append(": <#FFFFFF>");
-            if (current != null) sb.append(current.getName());
-            sb.append(" ").append(dir);
-
-            if (!settings.isUnlimitedTime() && turnManager.getSecondsRemaining() >= 0) {
-                sb.append(" <#52525B>• <#FACC15>").append(turnManager.getSecondsRemaining()).append("s");
-            }
-
-            sb.append("\n");
-            List<UUID> ordered = getOrderedPlayerIds();
-            for (int i = 0; i < ordered.size(); i++) {
-                UUID uid = ordered.get(i);
-                GamePlayer gp = players.get(uid);
-                Player p = Bukkit.getPlayer(uid);
-                if (gp == null || p == null) continue;
-                int size = gp.handSize();
-                String marker = size == 1 ? "<#FACC15>[!] " : "";
-                sb.append(marker).append("<#A1A1AA>").append(p.getName())
-                        .append(" <#52525B>• ").append(size);
-                if (i < ordered.size() - 1) sb.append(" ");
-            }
+            template = lines("display.hologram.playing-lines", DEFAULT_PLAYING_LINES);
         } else if (startCountdownTask != null) {
-            sb.append("\n<#FACC15>").append(TextUtil.toSmallCaps("inicia em"))
-                    .append(" ").append(startCountdownRemaining).append("s");
-            sb.append("\n<#52525B>").append(TextUtil.toSmallCaps("jogadores"))
-                    .append(" <#A1A1AA>").append(players.size()).append("<#52525B>/<#A1A1AA>")
-                    .append(getMaxPlayers());
+            template = lines("display.hologram.countdown-lines", DEFAULT_COUNTDOWN_LINES);
         } else {
-            sb.append("\n<#A1A1AA>").append(TextUtil.toSmallCaps("clique no centro para entrar"))
-                    .append(" <#52525B>• ").append(players.size()).append("/").append(getMaxPlayers());
+            template = lines("display.hologram.waiting-lines", DEFAULT_WAITING_LINES);
         }
 
-        textDisplay.text(TextUtil.parse(sb.toString().replace("\n", "\n")));
+        Map<String, String> placeholders = hologramPlaceholders();
+        StringBuilder text = new StringBuilder();
+        for (int i = 0; i < template.size(); i++) {
+            if (i > 0) text.append('\n');
+            text.append(applyPlaceholders(template.get(i), placeholders));
+        }
+
+        textDisplay.text(TextUtil.parse(text.toString()));
         topRenderer.setTopCard(topCard);
         updateCardLabel();
         updateHandDisplays();
+    }
+
+    private @NotNull List<String> lines(@NotNull String path, @NotNull List<String> defaults) {
+        if (!plugin.getConfig().isSet(path)) {
+            return defaults;
+        }
+        return plugin.getConfig().getStringList(path);
+    }
+
+    private @NotNull Map<String, String> hologramPlaceholders() {
+        Map<String, String> placeholders = new HashMap<>();
+        Player current = getCurrentPlayer();
+        placeholders.put("table", id);
+        placeholders.put("id", id);
+        placeholders.put("state", state.name().toLowerCase(Locale.ROOT));
+        placeholders.put("players", String.valueOf(players.size()));
+        placeholders.put("joined", String.valueOf(players.size()));
+        placeholders.put("max", String.valueOf(getMaxPlayers()));
+        placeholders.put("countdown", String.valueOf(startCountdownRemaining));
+        placeholders.put("current", current != null ? current.getName() : "-");
+        placeholders.put("direction", direction.symbol());
+        placeholders.put("turn_time", settings.isUnlimitedTime() ? "∞" : String.valueOf(turnManager.getSecondsRemaining()));
+        placeholders.put("turn_suffix", settings.isUnlimitedTime() ? "" : "s");
+        placeholders.put("players_list", buildPlayersList());
+        return placeholders;
+    }
+
+    private @NotNull String buildPlayersList() {
+        List<UUID> ordered = getOrderedPlayerIds();
+        StringBuilder builder = new StringBuilder();
+        for (int i = 0; i < ordered.size(); i++) {
+            UUID uid = ordered.get(i);
+            GamePlayer gp = players.get(uid);
+            Player p = Bukkit.getPlayer(uid);
+            if (gp == null || p == null) continue;
+            int size = gp.handSize();
+            String marker = size == 1 ? "<#FACC15>[!] " : "";
+            builder.append(marker).append("<#A1A1AA>").append(p.getName())
+                    .append(" <#52525B>• ").append(size);
+            if (i < ordered.size() - 1) builder.append(' ');
+        }
+        return builder.toString();
+    }
+
+    private static @NotNull String applyPlaceholders(@NotNull String template, @NotNull Map<String, String> placeholders) {
+        String result = template;
+        for (Map.Entry<String, String> entry : placeholders.entrySet()) {
+            result = result.replace("%" + entry.getKey() + "%", entry.getValue());
+        }
+        return result;
     }
 
     private void updateHandDisplays() {
@@ -386,7 +431,7 @@ public final class GameTable {
         }
         String color = TextUtil.colorTag(topCard.effectiveColor());
         String symbol = net.mineskyuno.display.CardDisplayManager.symbolFor(topCard.getType());
-        cardLabel.text(TextUtil.parse(color + "<bold>" + symbol + "</bold> <#" + TextUtil.MUTED + ">"
+        cardLabel.text(TextUtil.parse(color + "<bold>" + symbol + "</bold> " + color
                 + TextUtil.toSmallCaps(topCard.effectiveColor().displayKey())));
     }
 

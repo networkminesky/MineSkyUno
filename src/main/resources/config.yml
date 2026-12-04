@@ -31,6 +31,20 @@ display:
   card-label-height: 2.0
   hand-label-offset: 0.0
   map-update-ticks: 5
+  # Placeholders: %table% %id% %state% %players% %joined% %max% %countdown%
+  # %current% %direction% %turn_time% %turn_suffix% %players_list%
+  hologram:
+    playing-lines:
+      - "<#38BDF8>ᴍɪɴᴇꜱᴋʏ ᴜɴᴏ <#52525B>• <#A1A1AA>%table%"
+      - "<#A1A1AA>ᴠᴇᴢ: <#FFFFFF>%current% %direction% <#52525B>• <#FACC15>%turn_time%%turn_suffix%"
+      - "%players_list%"
+    countdown-lines:
+      - "<#38BDF8>ᴍɪɴᴇꜱᴋʏ ᴜɴᴏ <#52525B>• <#A1A1AA>%table%"
+      - "<#FACC15>ɪɴɪᴄɪᴀ ᴇᴍ %countdown%ꜱ"
+      - "<#52525B>ᴊᴏɢᴀᴅᴏʀᴇꜱ <#A1A1AA>%players%<#52525B>/<#A1A1AA>%max%"
+    waiting-lines:
+      - "<#38BDF8>ᴍɪɴᴇꜱᴋʏ ᴜɴᴏ <#52525B>• <#A1A1AA>%table%"
+      - "<#A1A1AA>ᴄʟɪǫᴜᴇ ɴᴏ ᴄᴇɴᴛʀᴏ ᴘᴀʀᴀ ᴇɴᴛʀᴀʀ <#52525B>• %players%/%max%"
 
 # Cartas 3D (PacketEvents) na frente do jogador
 card-display:

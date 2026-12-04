@@ -50,6 +50,7 @@ public final class GameTable {
     private final Deck drawPile = new Deck();
     private final List<Card> discardPile = new ArrayList<>();
     private final Map<UUID, GamePlayer> players = new LinkedHashMap<>();
+    private final List<UUID> turnOrder = new ArrayList<>();
     private final TurnManager turnManager;
     private final TableMapRenderer deckRenderer;
     private final TableMapRenderer topRenderer;
@@ -424,9 +425,7 @@ public final class GameTable {
 
             GamePlayer gp = players.get(entry.getKey());
             int cards = gp == null ? 0 : gp.handSize();
-            display.text(TextUtil.parse("<#A1A1AA>" + player.getName()
-                    + " <#52525B>• <#FFFFFF>" + cards
-                    + " <#A1A1AA>" + TextUtil.toSmallCaps("cartas")));
+            display.text(TextUtil.parse("<#FFFFFF>" + cards + " <#A1A1AA>" + TextUtil.toSmallCaps("cartas")));
         }
     }
 
@@ -599,16 +598,27 @@ public final class GameTable {
         TextUtil.send(player, TextUtil.replacePlaceholders(plugin.getMessage("joined-table"), ph));
         spawnHandDisplay(player);
 
-        if (startCountdownTask != null && players.size() > 2) {
-            startNow();
-        } else {
-            updateDisplay();
-        }
+        maybeAutoStartCountdown();
+        updateDisplay();
         return true;
     }
 
+    private void maybeAutoStartCountdown() {
+        if (state != GameState.WAITING && state != GameState.CONFIGURING) return;
+        if (startCountdownTask != null) return;
+        if (players.size() < 3) return;
+
+        int seconds = plugin.getConfig().getInt("countdown.auto-start-seconds", 30);
+        beginStartCountdown(seconds);
+    }
+
     public void leaveTable(@NotNull Player player, boolean restoreInventory) {
-        GamePlayer gp = players.remove(player.getUniqueId());
+        UUID leavingId = player.getUniqueId();
+        boolean wasCurrent = state == GameState.PLAYING && leavingId.equals(getCurrentPlayerId());
+        List<UUID> before = getOrderedPlayerIds();
+        int removedIndex = before.indexOf(leavingId);
+
+        GamePlayer gp = players.remove(leavingId);
         if (gp == null) {
             return;
         }
@@ -631,8 +641,21 @@ public final class GameTable {
         if (state == GameState.PLAYING) {
             if (players.size() < 2) {
                 endGame(null);
-            } else if (getCurrentPlayer() == null || !players.containsKey(getCurrentPlayerId())) {
-                advanceTurn();
+            } else if (wasCurrent) {
+                // Quem saiu era o jogador da vez: passa a vez para o proximo
+                // na direcao atual e reinicia o timer para nao penalizar outro.
+                pendingDrawStack = 0;
+                List<UUID> after = getOrderedPlayerIds();
+                int step = direction == TurnDirection.CLOCKWISE ? 1 : -1;
+                UUID nextId = before.get(Math.floorMod(removedIndex + step, before.size()));
+                int index = after.indexOf(nextId);
+                currentSeatIndex = index < 0 ? 0 : index;
+                notifyCurrentTurn();
+                turnManager.startTurnTimer();
+                updateDisplay();
+            } else if (removedIndex >= 0 && removedIndex < currentSeatIndex) {
+                // Removeu alguem antes do atual: ajusta o indice do turno.
+                currentSeatIndex--;
             }
         }
 
@@ -665,15 +688,15 @@ public final class GameTable {
             return false;
         }
 
-        if (players.size() == 2) {
-            if (startCountdownTask == null) {
-                beginStartCountdown();
-            }
+        if (startCountdownTask != null) {
             return true;
         }
 
-        cancelStartCountdown(false);
-        return startNow();
+        int seconds = players.size() >= 3
+                ? plugin.getConfig().getInt("countdown.auto-start-seconds", 30)
+                : plugin.getConfig().getInt("countdown.two-player-seconds", 30);
+        beginStartCountdown(seconds);
+        return true;
     }
 
     public boolean forceStart() {
@@ -687,8 +710,8 @@ public final class GameTable {
         return startNow();
     }
 
-    private void beginStartCountdown() {
-        int seconds = Math.max(1, plugin.getConfig().getInt("countdown.two-player-seconds", 30));
+    private void beginStartCountdown(int seconds) {
+        seconds = Math.max(1, seconds);
         startCountdownRemaining = seconds;
 
         Map<String, String> ph = Map.of("time", String.valueOf(seconds));
@@ -702,10 +725,6 @@ public final class GameTable {
             }
             if (players.size() < 2) {
                 cancelStartCountdown(true);
-                return;
-            }
-            if (players.size() > 2) {
-                startNow();
                 return;
             }
             if (startCountdownRemaining <= 0) {
@@ -772,6 +791,8 @@ public final class GameTable {
 
         topCard = first;
         discardPile.add(first);
+        turnOrder.clear();
+        turnOrder.addAll(computeTurnOrder());
         currentSeatIndex = 0;
         direction = TurnDirection.CLOCKWISE;
         pendingDrawStack = 0;
@@ -806,7 +827,26 @@ public final class GameTable {
     }
 
     public @NotNull List<UUID> getOrderedPlayerIds() {
+        if (!turnOrder.isEmpty()) {
+            List<UUID> ordered = new ArrayList<>();
+            for (UUID uid : turnOrder) {
+                if (players.containsKey(uid)) ordered.add(uid);
+            }
+            if (!ordered.isEmpty()) return ordered;
+        }
         return new ArrayList<>(players.keySet());
+    }
+
+    private @NotNull List<UUID> computeTurnOrder() {
+        Location origin = center.clone().add(0.5, 0.0, 0.5);
+        List<UUID> ordered = new ArrayList<>(players.keySet());
+        ordered.sort(Comparator.comparingDouble(uid -> {
+            Player p = Bukkit.getPlayer(uid);
+            if (p == null) return Double.MAX_VALUE;
+            Location loc = p.getLocation();
+            return Math.atan2(loc.getZ() - origin.getZ(), loc.getX() - origin.getX());
+        }));
+        return ordered;
     }
 
     public boolean tryPlayCard(@NotNull Player player, @NotNull Card card) {
@@ -1230,6 +1270,7 @@ public final class GameTable {
         direction = TurnDirection.CLOCKWISE;
         wildSelectingPlayer = null;
         lastNotifiedTurn = null;
+        turnOrder.clear();
         cancelCloud();
         for (GamePlayer gp : players.values()) {
             gp.clearHand();
@@ -1248,8 +1289,14 @@ public final class GameTable {
         lastNotifiedTurn = current.getUniqueId();
 
         TextUtil.send(current, plugin.getMessage("your-turn"));
-        TextUtil.actionBar(current, plugin.getActionBar("your-turn")
-                .replace("<time>", settings.isUnlimitedTime() ? "∞" : String.valueOf(turnManager.getSecondsRemaining())));
+        if (pendingDrawStack > 0) {
+            TextUtil.actionBar(current, "<#EF4444>+" + pendingDrawStack + " "
+                    + TextUtil.toSmallCaps("pendente") + " <#52525B>• <#FFFFFF>"
+                    + TextUtil.toSmallCaps("clique no mapa para comprar ou empilhe +2/+4"));
+        } else {
+            TextUtil.actionBar(current, plugin.getActionBar("your-turn")
+                    .replace("<time>", settings.isUnlimitedTime() ? "∞" : String.valueOf(turnManager.getSecondsRemaining())));
+        }
         SoundUtil.buttonClick(current);
         updateAllHotbars();
     }

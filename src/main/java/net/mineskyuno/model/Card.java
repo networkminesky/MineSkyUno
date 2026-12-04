@@ -49,6 +49,13 @@ public final class Card {
     public boolean isPlayableOn(@NotNull Card top) {
         if (type.isWild()) return true;
 
+        // Coringa sem cor valida (por exemplo apos uma selecao perdida) deve
+        // aceitar qualquer carta, em vez de travar a partida com "carta invalida".
+        if (top.getType().isWild()
+                && (top.getChosenColor() == null || top.getChosenColor() == CardColor.WILD)) {
+            return true;
+        }
+
         CardColor effective = top.effectiveColor();
         if (color == effective) return true;
         if (type == top.getType()) return true;

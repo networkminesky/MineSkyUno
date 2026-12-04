@@ -16,6 +16,7 @@ limits:
 
 countdown:
   two-player-seconds: 30
+  auto-start-seconds: 30
 
 sounds:
   card-play: ENTITY_ITEM_PICKUP

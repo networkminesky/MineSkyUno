@@ -99,6 +99,11 @@ public final class TableInteractionListener implements Listener {
                 event.setCancelled(true);
                 return;
             }
+            // Sem stack para empilhar, clicar no ar tambem compra o stack pendente.
+            if (table.getPendingDrawStack() > 0 && table.tryDrawCard(player)) {
+                event.setCancelled(true);
+                return;
+            }
         }
 
         if (event.getAction() == Action.RIGHT_CLICK_AIR || event.getAction() == Action.RIGHT_CLICK_BLOCK) {

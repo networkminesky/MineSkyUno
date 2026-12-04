@@ -279,7 +279,7 @@ public final class CardDisplayManager {
         if (visual.lastPos == null || visual.lastPos.distanceSquared(pos) > 0.00005) {
             send(player, new WrapperPlayServerEntityTeleport(visual.itemId, new Vector3d(x, y, z), 0f, 0f, false));
             send(player, new WrapperPlayServerEntityTeleport(visual.textId, new Vector3d(textX, textY, textZ), 0f, 0f, false));
-            send(player, new WrapperPlayServerEntityTeleport(visual.interactionId, new Vector3d(x, y, z), 0f, 0f, false));
+            send(player, new WrapperPlayServerEntityTeleport(visual.interactionId, new Vector3d(x, y + config.interactionYOffset, z), 0f, 0f, false));
             visual.lastPos = pos;
         }
 
@@ -458,7 +458,7 @@ public final class CardDisplayManager {
 
         spawn(player, visual.itemId, EntityTypes.ITEM_DISPLAY, x, y, z);
         spawn(player, visual.textId, EntityTypes.TEXT_DISPLAY, x, y + config.textHeightOffset, z);
-        spawn(player, visual.interactionId, EntityTypes.INTERACTION, x, y, z);
+        spawn(player, visual.interactionId, EntityTypes.INTERACTION, x, y + config.interactionYOffset, z);
 
         send(player, meta(visual.itemId,
                 new EntityData<>(META_INTERP_DELAY, EntityDataTypes.INT, 0),
@@ -664,6 +664,7 @@ public final class CardDisplayManager {
         private double textFrontOffset;
         private double interactionWidth;
         private double interactionHeight;
+        private double interactionYOffset;
         private boolean animationEnabled;
         private int animationTicks;
         private double notTurnScale;
@@ -694,6 +695,7 @@ public final class CardDisplayManager {
             c.textFrontOffset = cfg.getDouble("card-display.text-front-offset", 0.12);
             c.interactionWidth = cfg.getDouble("card-display.interaction-width", 0.65);
             c.interactionHeight = cfg.getDouble("card-display.interaction-height", 0.65);
+            c.interactionYOffset = cfg.getDouble("card-display.interaction-y-offset", 0.0);
             c.animationEnabled = cfg.getBoolean("card-display.animation.enabled", true);
             c.animationTicks = cfg.getInt("card-display.animation.duration-ticks", 20);
             c.notTurnScale = cfg.getDouble("card-display.not-turn-scale", 0.55);

@@ -73,7 +73,8 @@ card-display:
   text-height-offset: 0.16
   text-front-offset: 0.12
   interaction-width: 0.65
-  interaction-height: 0.5
+  interaction-height: 0.65
+  interaction-y-offset: 0.0
   animation:
     enabled: true
     duration-ticks: 20

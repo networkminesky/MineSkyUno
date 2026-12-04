@@ -185,19 +185,16 @@ public final class GamePlayerProtectionListener implements Listener {
         if (message == null || !message.regionMatches(true, 0, "/sair", 0, 5)) return;
         if (message.length() > 5 && !Character.isWhitespace(message.charAt(5))) return;
 
-        event.setCancelled(true);
-
         Player player = event.getPlayer();
         GameTable table = plugin.getTableManager().getPlayerTable(player.getUniqueId());
-        if (table == null) {
-            TextUtil.send(player, plugin.getMessage("not-in-game"));
-            return;
-        }
+        if (table != null) {
+            event.setCancelled(true);
 
-        table.leaveTable(player, true);
-        lastLeavePrompt.remove(player.getUniqueId());
-        TextUtil.send(player, plugin.getMessage("left-table"));
-        SoundUtil.buttonClick(player);
+            table.leaveTable(player, true);
+            lastLeavePrompt.remove(player.getUniqueId());
+            TextUtil.send(player, plugin.getMessage("left-table"));
+            SoundUtil.buttonClick(player);
+        }
     }
 
     @EventHandler(priority = EventPriority.MONITOR)
